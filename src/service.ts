@@ -16,6 +16,7 @@ import { stopRecorderForCooker } from "./telemetry/recorder-control.js";
 import { spawnRecorder } from "./telemetry/spawn.js";
 import { CookStore, downsampleSamples } from "./telemetry/store.js";
 import { TimerPhaseStore, type StatusWithPhase } from "./telemetry/timer-phase.js";
+import { buildCookReport } from "./telemetry/report.js";
 import { verifyCook } from "./telemetry/verify.js";
 import { fromCelsius, roundTemp, type TemperatureUnit } from "./temperature.js";
 
@@ -348,6 +349,27 @@ export class CookerService {
     const samples = await this.store.readSamples(cookId);
     const events = await this.store.readEvents(cookId);
     return verifyCook({
+      meta,
+      samples,
+      events,
+      food: args.food,
+      thicknessMm: args.thicknessMm,
+    }) as unknown as Record<string, unknown>;
+  }
+
+  async getCookReport(args: {
+    cookId?: string;
+    food?: FoodKind;
+    thicknessMm?: number;
+  }): Promise<Record<string, unknown>> {
+    const cookId = args.cookId ?? (await this.store.latestCookId());
+    if (!cookId) {
+      throw new Error("No cook logs found.");
+    }
+    const meta = await this.store.readMeta(cookId);
+    const samples = await this.store.readSamples(cookId);
+    const events = await this.store.readEvents(cookId);
+    return buildCookReport({
       meta,
       samples,
       events,

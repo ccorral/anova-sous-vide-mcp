@@ -21,6 +21,7 @@ export interface CookSample {
   currentC: number | null;
   targetC: number | null;
   timerRemainingSeconds: number | null;
+  timerRunning: boolean;
   mode: string;
   cooking: boolean;
   lowWater: boolean;
@@ -118,6 +119,7 @@ export class CookStore {
       currentC: status.currentTemperatureC,
       targetC: status.targetTemperatureC,
       timerRemainingSeconds: status.timerRemainingSeconds,
+      timerRunning: status.timerRunning,
       mode: status.mode,
       cooking: status.cooking,
       lowWater: status.lowWater,

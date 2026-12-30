@@ -41,7 +41,7 @@ export async function markStopRequested(
   const store = new CookStore(dataDir);
   await store.appendEvent(cookId, {
     t: new Date().toISOString(),
-    type: "requested_stop",
+    type: "stop_requested",
     detail: reason?.trim() || "stop_cook",
   });
   await writeFile(join(store.cookDir(cookId), "stop-requested"), `${reason ?? "stop_cook"}\n`, {
@@ -55,7 +55,9 @@ export async function stopRequested(dataDir: string, cookId: string): Promise<bo
     return true;
   } catch {
     const events = await new CookStore(dataDir).readEvents(cookId);
-    return events.some((event) => event.type === "requested_stop");
+    return events.some(
+      (event) => event.type === "stop_requested" || event.type === "requested_stop",
+    );
   }
 }
 

@@ -10,6 +10,7 @@ function sample(t: string, currentC: number, extras: Partial<CookSample> = {}): 
     currentC,
     targetC: 60,
     timerRemainingSeconds: 1000,
+    timerRunning: true,
     mode: "cooking",
     cooking: true,
     lowWater: false,

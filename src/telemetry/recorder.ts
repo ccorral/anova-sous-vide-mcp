@@ -25,6 +25,14 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
   let sawCooking = false;
   let loggedStop = false;
   let loggedTimerDone = false;
+  let loggedTimerStarted = false;
+  let loggedTargetReached = false;
+  let targetC: number | null = null;
+  try {
+    targetC = (await store.readMeta(options.cookId)).targetTemperatureC;
+  } catch {
+    targetC = null;
+  }
   let stopped = false;
   let lastSampleAt = 0;
   let connectCount = 0;
@@ -69,12 +77,33 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
     lastSampleAt = Date.now();
     timerPhase = nextTimerPhase(timerPhase, status);
     await store.appendSample(options.cookId, store.sampleFromStatus(status));
+    if (status.timerRunning && !loggedTimerStarted) {
+      loggedTimerStarted = true;
+      await store.appendEvent(options.cookId, {
+        t: new Date().toISOString(),
+        type: "timer_started",
+      });
+    }
     if (timerPhase.timerDone && !loggedTimerDone) {
       loggedTimerDone = true;
       await store.appendEvent(options.cookId, {
         t: new Date().toISOString(),
         type: "timer_done",
         detail: "holding_after_timer",
+      });
+    }
+    const goal = targetC ?? status.targetTemperatureC;
+    if (
+      !loggedTargetReached &&
+      goal !== null &&
+      status.currentTemperatureC !== null &&
+      status.currentTemperatureC + 0.6 >= goal
+    ) {
+      loggedTargetReached = true;
+      await store.appendEvent(options.cookId, {
+        t: new Date().toISOString(),
+        type: "target_reached",
+        detail: `${status.currentTemperatureC.toFixed(2)}C`,
       });
     }
     if (status.cooking) {

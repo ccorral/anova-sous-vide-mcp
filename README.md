@@ -144,6 +144,7 @@ Or, after cloning:
 | `wait_until` | Bounded wait for `bath_at_target` or `timer_done` (default 10 min, max 25 min) |
 | `get_cook_log` | Samples + events for a cook id or the latest cook; `maxPoints` downsamples; includes `chart.points` |
 | `verify_cook` | Structured pass/warn/fail verdict from the cook log |
+| `get_cook_report` | One compact report: verdict, dual-unit stats, marker events, and a ≤60-point chart series |
 | `export_cook_csv` | CSV of samples for charting in any tool |
 
 Typical flow: `list_devices` → `get_status` → `start_cook` → `wait_until` → later `verify_cook` / `get_cook_log`.
@@ -173,7 +174,7 @@ The MCP server is a short-lived stdio process. Anova also closes websocket conne
 - opens its own websocket
 - writes one JSONL sample per `EVENT_APC_STATE` for that cooker
 - reconnects if the socket drops
-- logs `timer_done` when the Precision Cooker 3.0 timer completes and the bath keeps holding
+- logs `target_reached`, `timer_started`, `timer_done`, and `stop_requested` as explicit marker events
 - stops on `stop_cook`, a new `start_cook` for the same cooker, or after the cook returns to idle
 
 You can also start it yourself with the `record` subcommand. Logs live under:
@@ -188,6 +189,40 @@ You can also start it yourself with the `record` subcommand. Logs live under:
 ```
 
 `get_cook_log` returns `chart: { x: "t", y: ["currentC", "targetC"], points: [...] }` so an assistant can plot temperature over time without reshaping the data.
+
+`get_cook_report` is the assistant-facing summary. It does not require the caller to infer markers from raw samples. Shape:
+
+```json
+{
+  "cookId": "…",
+  "unit": "F",
+  "verdict": "warn",
+  "reasons": ["…"],
+  "stats": {
+    "startTemp": { "c": 38.89, "f": 102.0 },
+    "target": { "c": 48.89, "f": 120.0 },
+    "peak": { "c": 51.05, "f": 123.89 },
+    "overshoot": { "c": 2.16, "f": 3.89 },
+    "timeToTargetSeconds": 25,
+    "holdMinutesAtTarget": 6.1,
+    "totalDurationSeconds": 390
+  },
+  "events": [
+    { "t": "2026-12-30T20:00:25.000Z", "type": "target_reached" },
+    { "t": "2026-12-30T20:00:26.000Z", "type": "timer_started" },
+    { "t": "2026-12-30T20:06:30.000Z", "type": "timer_done" },
+    { "t": "2026-12-30T20:06:40.000Z", "type": "stop_requested", "detail": "dinner ready" }
+  ],
+  "chart": {
+    "unit": "F",
+    "x": "t",
+    "y": ["current", "target"],
+    "points": [{ "t": "2026-12-30T20:00:00.000Z", "current": 102.0, "target": 120.0 }]
+  }
+}
+```
+
+`chart.points` is library-agnostic: ISO timestamps plus temperatures in the cook's unit. The series is downsampled to at most 60 points and always keeps the first sample, last sample, peak, and the sample nearest each marker event.
 
 `verify_cook` reports:
 

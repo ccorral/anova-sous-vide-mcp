@@ -182,6 +182,26 @@ export function createServer(service: CookerService): McpServer {
   );
 
   server.registerTool(
+    "get_cook_report",
+    {
+      description:
+        "Return one compact cook report: verdict, reasons, dual-unit stats, marker events, and a chart series of at most 60 points in the cook's unit.",
+      inputSchema: z.object({
+        cookId: z.string().optional(),
+        food: z.enum(["poultry", "beef", "pork"]).optional(),
+        thicknessMm: z.number().positive().optional(),
+      }),
+    },
+    async (args) => {
+      try {
+        return jsonResult(await service.getCookReport(args));
+      } catch (error) {
+        return errorResult(service.wrapError(error));
+      }
+    },
+  );
+
+  server.registerTool(
     "export_cook_csv",
     {
       description: "Export cook samples as CSV for charting in any tool.",
