@@ -27,6 +27,7 @@ describe("CookerService safety", () => {
       discoveryTimeoutMs: 2000,
     });
     const spawn = vi.fn();
+    const stop = vi.fn(async () => "prior-cook");
     const service = new CookerService({
       config: {
         token: TOKEN,
@@ -37,8 +38,9 @@ describe("CookerService safety", () => {
       },
       client,
       spawnRecorderFn: spawn,
+      stopRecorderFn: stop,
     });
-    return { service, dataDir, spawn };
+    return { service, dataDir, spawn, stop };
   }
 
   it("refuses start_cook without a fresh get_status", async () => {
@@ -113,5 +115,50 @@ describe("CookerService safety", () => {
     expect(String(result.detail)).toMatch(/unknown, check status/);
     const starts = mock.received.filter((item) => item.command === "CMD_APC_START");
     expect(starts).toHaveLength(1);
+  });
+
+  it("stops the prior recorder on stop_cook and on a new start_cook", async () => {
+    const { service, stop } = await setup();
+    await service.getStatus("EXAMPLE_COOKER_ID");
+    await service.startCook({
+      cookerId: "EXAMPLE_COOKER_ID",
+      targetTemperature: 60,
+      unit: "C",
+      timerSeconds: 600,
+    });
+    expect(stop).toHaveBeenCalledWith(expect.any(String), "EXAMPLE_COOKER_ID", "superseded_by_new_cook");
+    await service.stopCook({ cookerId: "EXAMPLE_COOKER_ID", reason: "dinner ready" });
+    expect(stop).toHaveBeenCalledWith(expect.any(String), "EXAMPLE_COOKER_ID", "dinner ready");
+  });
+
+  it("defaults cookerId when the account has exactly one device", async () => {
+    const { service } = await setup();
+    const status = await service.getStatus();
+    expect(status.cookerId).toBe("EXAMPLE_COOKER_ID");
+    expect(status.timerDone).toBe(false);
+  });
+
+  it("treats a cooker that is holding after the timer as timer_done", async () => {
+    const { service } = await setup({
+      device: {
+        cooking: true,
+        timerRunning: true,
+        sensorEnabled: true,
+        currentC: 48.89,
+        targetC: 48.89,
+        timerSeconds: 180,
+      },
+    });
+    const running = await service.getStatus("EXAMPLE_COOKER_ID");
+    expect(running.timerDone).toBe(false);
+    mock?.setDevice({ cooking: true, timerRunning: false, currentC: 48.9 });
+    const held = await service.waitUntil({
+      cookerId: "EXAMPLE_COOKER_ID",
+      condition: "timer_done",
+      timeoutSeconds: 3,
+    });
+    expect(held.reached).toBe(true);
+    expect((held.status as { phase?: string; timerDone?: boolean }).timerDone).toBe(true);
+    expect((held.status as { phase?: string }).phase).toBe("holding_after_timer");
   });
 });

@@ -73,6 +73,37 @@ describe("verifyCook", () => {
     expect(result.verdict).toBe("fail");
     expect(result.dataGaps[0]?.gapSeconds).toBe(1200);
   });
+
+  it("reports danger-zone minutes and separates overshoot from undershoot", () => {
+    const samples = [
+      sample("2026-01-01T00:00:00.000Z", 38.89, { targetC: 48.89 }),
+      sample("2026-01-01T00:03:00.000Z", 44, { targetC: 48.89 }),
+      sample("2026-01-01T00:06:02.000Z", 48.89, { targetC: 48.89 }),
+      sample("2026-01-01T00:06:32.000Z", 51.05, { targetC: 48.89 }),
+      sample("2026-01-01T00:07:02.000Z", 48.7, { targetC: 48.89 }),
+    ];
+    const result = verifyCook({
+      meta: {
+        cookId: "cook-live",
+        cookerId: "EXAMPLE_COOKER_ID",
+        deviceType: "a7",
+        targetTemperatureC: 48.89,
+        unit: "F",
+        timerSeconds: 390,
+        startedAt: samples[0]!.t,
+        requestId: "r-live",
+        forced: false,
+      },
+      samples,
+      events: [{ t: "2026-01-01T00:00:01.000Z", type: "recorder_connected" }],
+    });
+    expect(result.dangerZoneMinutesAfterFoodIn).toBeGreaterThan(0);
+    expect(result.reasons.some((reason) => reason.includes("danger zone"))).toBe(true);
+    expect(result.maxOvershootC).toBeGreaterThan(2);
+    expect(result.maxUndershootC).toBeGreaterThan(0);
+    expect(result.reasons.some((reason) => reason.includes("overshot"))).toBe(true);
+    expect(result.restarts).toEqual([]);
+  });
 });
 
 describe("pasteurization tables", () => {

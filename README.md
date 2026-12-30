@@ -137,9 +137,9 @@ Or, after cloning:
 | Tool | Purpose |
 | --- | --- |
 | `list_devices` | Paired APC devices (`cookerId`, name, type) |
-| `get_status` | Current temp, target, timer remaining, mode, online/low-water/error |
-| `start_cook` | Start a guarded cook; starts the telemetry recorder |
-| `stop_cook` | Stop the current cook |
+| `get_status` | Current temp, target, timer remaining, `timerDone`, `phase`, mode, online/low-water/error. `cookerId` is optional when exactly one cooker is paired. |
+| `start_cook` | Start a guarded cook; starts the telemetry recorder and stops any prior recorder on that cooker |
+| `stop_cook` | Stop the current cook and end that cook's recorder |
 | `set_unit` | Set display unit to `C` or `F` |
 | `wait_until` | Bounded wait for `bath_at_target` or `timer_done` (default 10 min, max 25 min) |
 | `get_cook_log` | Samples + events for a cook id or the latest cook; `maxPoints` downsamples; includes `chart.points` |
@@ -173,7 +173,8 @@ The MCP server is a short-lived stdio process. Anova also closes websocket conne
 - opens its own websocket
 - writes one JSONL sample per `EVENT_APC_STATE` for that cooker
 - reconnects if the socket drops
-- stops after the cook returns to idle
+- logs `timer_done` when the Precision Cooker 3.0 timer completes and the bath keeps holding
+- stops on `stop_cook`, a new `start_cook` for the same cooker, or after the cook returns to idle
 
 You can also start it yourself with the `record` subcommand. Logs live under:
 

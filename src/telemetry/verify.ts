@@ -23,6 +23,8 @@ export interface VerifyCookResult {
   reasons: string[];
   timeToTargetSeconds: number | null;
   maxDeviationC: number | null;
+  maxOvershootC: number | null;
+  maxUndershootC: number | null;
   dangerZoneMinutesAfterFoodIn: number;
   dataGaps: DataGap[];
   unexpectedStops: CookEvent[];
@@ -58,6 +60,8 @@ export function verifyCook(options: {
     ? samples.filter((sample) => sample.t >= reachedAt)
     : [];
   const maxDeviationC = maxDeviation(afterTarget, targetC);
+  const maxOvershootC = maxOvershoot(afterTarget, targetC);
+  const maxUndershootC = maxUndershoot(afterTarget, targetC);
   const dangerZoneMinutesAfterFoodIn = dangerZoneMinutes(samples);
   const dataGaps = findGaps(samples);
   const unexpectedStops = events.filter((event) => event.type === "unexpected_stop");
@@ -70,18 +74,15 @@ export function verifyCook(options: {
   if (timeToTargetSeconds === null) {
     reasons.push("The bath never reached the target temperature in the recorded samples.");
   }
-  if (maxDeviationC !== null && maxDeviationC > 1.5) {
-    reasons.push(`After reaching target, water temperature deviated by ${maxDeviationC.toFixed(2)}°C.`);
-  } else if (maxDeviationC !== null && maxDeviationC > TARGET_TOLERANCE_C) {
-    reasons.push(`Mild temperature deviation of ${maxDeviationC.toFixed(2)}°C after reaching target.`);
+  if (maxOvershootC !== null && maxOvershootC > TARGET_TOLERANCE_C) {
+    reasons.push(`After reaching target, water overshot by ${maxOvershootC.toFixed(2)}°C.`);
   }
-  if (dangerZoneMinutesAfterFoodIn > 120) {
+  if (maxUndershootC !== null && maxUndershootC > TARGET_TOLERANCE_C) {
+    reasons.push(`After reaching target, water undershot by ${maxUndershootC.toFixed(2)}°C.`);
+  }
+  if (dangerZoneMinutesAfterFoodIn > 0) {
     reasons.push(
-      `Bath spent ${dangerZoneMinutesAfterFoodIn.toFixed(1)} minutes in the 40–130°F danger zone after the cook started.`,
-    );
-  } else if (dangerZoneMinutesAfterFoodIn > 60) {
-    reasons.push(
-      `Bath spent ${dangerZoneMinutesAfterFoodIn.toFixed(1)} minutes in the 40–130°F danger zone while heating.`,
+      `Bath spent ${dangerZoneMinutesAfterFoodIn.toFixed(2)} minutes in the 40–130°F danger zone after the cook started.`,
     );
   }
   const worstGap = dataGaps.reduce((max, gap) => Math.max(max, gap.gapSeconds), 0);
@@ -133,6 +134,8 @@ export function verifyCook(options: {
     reasons,
     timeToTargetSeconds,
     maxDeviationC,
+    maxOvershootC,
+    maxUndershootC,
     dangerZoneMinutesAfterFoodIn,
     dataGaps,
     unexpectedStops,
@@ -171,6 +174,30 @@ function maxDeviation(samples: CookSample[], targetC: number): number | null {
     if (sample.currentC === null) continue;
     const deviation = Math.abs(sample.currentC - targetC);
     max = max === null ? deviation : Math.max(max, deviation);
+  }
+  return max;
+}
+
+function maxOvershoot(samples: CookSample[], targetC: number): number | null {
+  let max: number | null = null;
+  for (const sample of samples) {
+    if (sample.currentC === null) continue;
+    const overshoot = sample.currentC - targetC;
+    if (overshoot > 0) {
+      max = max === null ? overshoot : Math.max(max, overshoot);
+    }
+  }
+  return max;
+}
+
+function maxUndershoot(samples: CookSample[], targetC: number): number | null {
+  let max: number | null = null;
+  for (const sample of samples) {
+    if (sample.currentC === null) continue;
+    const undershoot = targetC - sample.currentC;
+    if (undershoot > 0) {
+      max = max === null ? undershoot : Math.max(max, undershoot);
+    }
   }
   return max;
 }

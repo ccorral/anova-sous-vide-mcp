@@ -1,10 +1,12 @@
-import { writeFile, readFile, unlink } from "node:fs/promises";
+import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { AnovaClient } from "../anova/client.js";
 import type { CookerStatus } from "../anova/types.js";
 import type { AppConfig } from "../config.js";
 import { safeErrorMessage } from "../redact.js";
+import { stopRequested } from "./recorder-control.js";
 import { CookStore } from "./store.js";
+import { nextTimerPhase, type TimerPhaseState } from "./timer-phase.js";
 
 export interface RecorderOptions {
   cookId: string;
@@ -22,8 +24,15 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
   let lastCookingAt = Date.now();
   let sawCooking = false;
   let loggedStop = false;
+  let loggedTimerDone = false;
   let stopped = false;
   let lastSampleAt = 0;
+  let connectCount = 0;
+  let timerPhase: TimerPhaseState = {
+    sawTimerRunning: false,
+    timerDone: false,
+    phase: "idle",
+  };
 
   const shutdown = async (reason: string) => {
     if (stopped) return;
@@ -58,18 +67,30 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
       return;
     }
     lastSampleAt = Date.now();
+    timerPhase = nextTimerPhase(timerPhase, status);
     await store.appendSample(options.cookId, store.sampleFromStatus(status));
+    if (timerPhase.timerDone && !loggedTimerDone) {
+      loggedTimerDone = true;
+      await store.appendEvent(options.cookId, {
+        t: new Date().toISOString(),
+        type: "timer_done",
+        detail: "holding_after_timer",
+      });
+    }
     if (status.cooking) {
       sawCooking = true;
       loggedStop = false;
       lastCookingAt = Date.now();
     } else if (sawCooking && !loggedStop) {
       loggedStop = true;
-      await store.appendEvent(options.cookId, {
-        t: new Date().toISOString(),
-        type: "unexpected_stop",
-        detail: status.mode,
-      });
+      const requested = await stopRequested(options.config.dataDir, options.cookId);
+      if (!requested) {
+        await store.appendEvent(options.cookId, {
+          t: new Date().toISOString(),
+          type: "unexpected_stop",
+          detail: status.mode,
+        });
+      }
     }
     if (status.lowWater) {
       await store.appendEvent(options.cookId, {
@@ -80,6 +101,11 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
   };
 
   while (!stopped) {
+    if (await stopRequested(options.config.dataDir, options.cookId)) {
+      await shutdown("requested_stop");
+      return;
+    }
+
     const client = new AnovaClient({
       token: options.config.token,
       wsUrl: options.config.wsUrl,
@@ -93,9 +119,10 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
       });
 
       await client.connect();
+      connectCount += 1;
       await store.appendEvent(options.cookId, {
         t: new Date().toISOString(),
-        type: "reconnect",
+        type: connectCount === 1 ? "recorder_connected" : "reconnect",
       });
 
       try {
@@ -111,6 +138,14 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
             resolve();
             return;
           }
+          void stopRequested(options.config.dataDir, options.cookId).then((requested) => {
+            if (requested && !stopped) {
+              void shutdown("requested_stop").finally(() => {
+                cleanup();
+                resolve();
+              });
+            }
+          });
           const silentFor = Date.now() - (lastSampleAt || lastCookingAt);
           if (silentFor > 45_000) {
             cleanup();
@@ -155,16 +190,6 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
     if (!stopped) {
       await sleep(1_000);
     }
-  }
-}
-
-export async function recorderPid(dataDir: string, cookId: string): Promise<number | null> {
-  try {
-    const raw = await readFile(join(dataDir, "cooks", cookId, "recorder.pid"), "utf8");
-    const pid = Number.parseInt(raw.trim(), 10);
-    return Number.isFinite(pid) ? pid : null;
-  } catch {
-    return null;
   }
 }
 

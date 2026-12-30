@@ -21,7 +21,11 @@ export function createServer(service: CookerService): McpServer {
     version: "1.0.0",
   });
 
-  const cookerId = z.string().min(1).describe("Anova cookerId from list_devices");
+  const cookerId = z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Anova cookerId from list_devices. Optional when the account has exactly one cooker.");
 
   server.registerTool(
     "list_devices",
