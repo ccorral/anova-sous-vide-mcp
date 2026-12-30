@@ -236,7 +236,20 @@ You can also start it yourself with the `record` subcommand. Logs live under:
 
 Pasteurization tables: [A Practical Guide to Sous Vide Cooking](https://douglasbaldwin.com/sous-vide.html), Tables 4.1 and 5.1. Those times assume food starts at 5°C and include come-up time. This check is advisory.
 
+## Agent skill
+
+The repo includes a client-neutral skill at [`skills/sous-vide-cook/SKILL.md`](skills/sous-vide-cook/SKILL.md). It walks an agent through plan, pre-check, explicit start, watch, finish, and report using this server's tools.
+
+To use it:
+
+- **Claude:** add the skill folder to the Claude skills location, or paste `skills/sous-vide-cook/SKILL.md` into the project instructions, and keep the Anova MCP server configured.
+- **Cursor:** copy or link `skills/sous-vide-cook/` into the project's skills directory, or attach the skill when asking for a cook.
+- **Another agent:** load `SKILL.md` as a skill or system instruction before any cook. The agent still needs the MCP server and `ANOVA_TOKEN`.
+
+The skill never starts a cook without an explicit go in chat.
+
 ## Architecture
+
 
 ```mermaid
 flowchart LR
