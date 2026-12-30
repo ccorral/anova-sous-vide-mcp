@@ -2,6 +2,7 @@ import {
   DANGER_ZONE_MAX_C,
   DANGER_ZONE_MIN_C,
 } from "../temperature.js";
+import { scoredEvents } from "./markers.js";
 import type { CookEvent, CookMeta, CookSample } from "./store.js";
 import {
   checkPasteurization,
@@ -50,7 +51,8 @@ export function verifyCook(options: {
   food?: FoodKind;
   thicknessMm?: number;
 }): VerifyCookResult {
-  const { meta, samples, events } = options;
+  const { meta, samples } = options;
+  const events = scoredEvents(meta, samples, options.events);
   const reasons: string[] = [];
   const targetC = meta.targetTemperatureC;
 

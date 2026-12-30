@@ -190,7 +190,7 @@ You can also start it yourself with the `record` subcommand. Logs live under:
 
 `get_cook_log` returns `chart: { x: "t", y: ["currentC", "targetC"], points: [...] }` so an assistant can plot temperature over time without reshaping the data.
 
-`get_cook_report` is the assistant-facing summary. It does not require the caller to infer markers from raw samples. Shape:
+`get_cook_report` is the assistant-facing summary. It does not require the caller to infer markers from raw samples. When `timer_started` or `timer_done` events are missing, the report fills those markers from the sample stream. Cooks recorded before samples stored `timerRunning` are backfilled from `mode`, `cooking`, and `timerRemainingSeconds`: the timer starts on the first cooking sample whose remaining time is counting down, and it is done when remaining hits 0 or resets to the full timer while the bath is still cooking. Absolute temperatures convert to °F with `× 9/5 + 32`. Overshoot, undershoot, and max deviation are deltas, so their °F values use `× 9/5` only. Shape:
 
 ```json
 {
@@ -203,6 +203,8 @@ You can also start it yourself with the `record` subcommand. Logs live under:
     "target": { "c": 48.89, "f": 120.0 },
     "peak": { "c": 51.05, "f": 123.89 },
     "overshoot": { "c": 2.16, "f": 3.89 },
+    "undershoot": { "c": 0.0, "f": 0.0 },
+    "maxDeviation": { "c": 2.16, "f": 3.89 },
     "timeToTargetSeconds": 25,
     "holdMinutesAtTarget": 6.1,
     "totalDurationSeconds": 390
@@ -223,6 +225,8 @@ You can also start it yourself with the `record` subcommand. Logs live under:
 ```
 
 `chart.points` is library-agnostic: ISO timestamps plus temperatures in the cook's unit. The series is downsampled to at most 60 points and always keeps the first sample, last sample, peak, and the sample nearest each marker event.
+
+A legacy `unexpected_stop` with detail `idle` that occurs after `timer_done` is reported as `legacy_ambiguous_stop`. Older recorders logged the post-timer idle transition that way, and that event does not fail the cook. An idle stop before the timer finishes is still an unexpected stop.
 
 `verify_cook` reports:
 

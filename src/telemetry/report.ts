@@ -1,19 +1,10 @@
-import { fromCelsius, roundTemp, type TemperatureUnit } from "../temperature.js";
+import { fromCelsius, fromCelsiusDelta, roundTemp, type TemperatureUnit } from "../temperature.js";
+import { markerEvents } from "./markers.js";
 import type { CookEvent, CookMeta, CookSample } from "./store.js";
 import { verifyCook, type VerifyCookResult } from "./verify.js";
 import type { FoodKind } from "./pasteurization.js";
 
-const MARKER_TYPES = [
-  "target_reached",
-  "timer_started",
-  "timer_done",
-  "stop_requested",
-  "requested_stop",
-  "unexpected_stop",
-] as const;
-
 const MAX_CHART_POINTS = 60;
-const TARGET_TOLERANCE_C = 0.6;
 
 export interface DualTemp {
   c: number | null;
@@ -30,6 +21,8 @@ export interface CookReport {
     target: DualTemp;
     peak: DualTemp;
     overshoot: DualTemp;
+    undershoot: DualTemp;
+    maxDeviation: DualTemp;
     timeToTargetSeconds: number | null;
     holdMinutesAtTarget: number;
     totalDurationSeconds: number | null;
@@ -56,6 +49,8 @@ export function buildCookReport(options: {
   const peakC = peakTemperature(options.samples);
   const startC = options.samples.find((sample) => sample.currentC !== null)?.currentC ?? null;
   const overshootC = verified.maxOvershootC;
+  const undershootC = verified.maxUndershootC;
+  const maxDeviationC = verified.maxDeviationC;
   const first = options.samples[0];
   const last = options.samples.at(-1);
   const duration =
@@ -72,7 +67,9 @@ export function buildCookReport(options: {
       startTemp: dual(startC),
       target: dual(options.meta.targetTemperatureC),
       peak: dual(peakC),
-      overshoot: dual(overshootC),
+      overshoot: dualDelta(overshootC),
+      undershoot: dualDelta(undershootC),
+      maxDeviation: dualDelta(maxDeviationC),
       timeToTargetSeconds: verified.timeToTargetSeconds,
       holdMinutesAtTarget: roundTemp(verified.holdMinutesAtTarget, 2),
       totalDurationSeconds: duration,
@@ -101,6 +98,16 @@ function dual(celsius: number | null): DualTemp {
   };
 }
 
+function dualDelta(deltaC: number | null): DualTemp {
+  if (deltaC === null) {
+    return { c: null, f: null };
+  }
+  return {
+    c: roundTemp(deltaC, 2),
+    f: roundTemp(fromCelsiusDelta(deltaC, "F"), 2),
+  };
+}
+
 function peakTemperature(samples: CookSample[]): number | null {
   let peak: number | null = null;
   for (const sample of samples) {
@@ -108,52 +115,6 @@ function peakTemperature(samples: CookSample[]): number | null {
     peak = peak === null ? sample.currentC : Math.max(peak, sample.currentC);
   }
   return peak;
-}
-
-function markerEvents(
-  meta: CookMeta,
-  samples: CookSample[],
-  events: CookEvent[],
-): Array<{ t: string; type: string; detail?: string }> {
-  const recorded = events
-    .filter((event) => (MARKER_TYPES as readonly string[]).includes(event.type))
-    .map((event) => ({
-      t: event.t,
-      type: event.type === "requested_stop" ? "stop_requested" : event.type,
-      ...(event.detail ? { detail: event.detail } : {}),
-    }));
-
-  const have = new Set(recorded.map((event) => event.type));
-  const derived: Array<{ t: string; type: string; detail?: string }> = [];
-
-  if (!have.has("target_reached")) {
-    const hit = samples.find(
-      (sample) =>
-        sample.currentC !== null && sample.currentC + TARGET_TOLERANCE_C >= meta.targetTemperatureC,
-    );
-    if (hit) {
-      derived.push({ t: hit.t, type: "target_reached" });
-    }
-  }
-  if (!have.has("timer_started")) {
-    const started = samples.find((sample) => sample.timerRunning);
-    if (started) {
-      derived.push({ t: started.t, type: "timer_started" });
-    }
-  }
-  if (!have.has("timer_done")) {
-    let sawRunning = false;
-    for (const sample of samples) {
-      if (sample.timerRunning) {
-        sawRunning = true;
-      } else if (sawRunning && sample.cooking) {
-        derived.push({ t: sample.t, type: "timer_done", detail: "holding_after_timer" });
-        break;
-      }
-    }
-  }
-
-  return [...recorded, ...derived].sort((a, b) => a.t.localeCompare(b.t));
 }
 
 export function downsampleForChart(

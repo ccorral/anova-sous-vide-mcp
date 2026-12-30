@@ -105,6 +105,40 @@ describe("verifyCook", () => {
     expect(result.reasons.some((reason) => reason.includes("overshot"))).toBe(true);
     expect(result.restarts).toEqual([]);
   });
+
+  it("does not fail a legacy idle unexpected_stop that follows timer completion", () => {
+    const samples = [
+      sample("2026-12-30T19:41:44.000Z", 48.89, { timerRemainingSeconds: 300 }),
+      sample("2026-12-30T19:46:44.000Z", 49.0, {
+        timerRemainingSeconds: 0,
+        timerRunning: false,
+      }),
+      sample("2026-12-30T19:47:10.000Z", 48.95, {
+        timerRemainingSeconds: 300,
+        timerRunning: false,
+        mode: "idle",
+        cooking: false,
+      }),
+    ];
+    const result = verifyCook({
+      meta: {
+        cookId: "cook-legacy-stop",
+        cookerId: "EXAMPLE_COOKER_ID",
+        deviceType: "a7",
+        targetTemperatureC: 48.89,
+        unit: "F",
+        timerSeconds: 300,
+        startedAt: samples[0]!.t,
+        requestId: "r-legacy-stop",
+        forced: false,
+      },
+      samples,
+      events: [{ t: "2026-12-30T19:47:10.000Z", type: "unexpected_stop", detail: "idle" }],
+    });
+    expect(result.unexpectedStops).toEqual([]);
+    expect(result.verdict).not.toBe("fail");
+    expect(result.reasons.some((reason) => reason.includes("unexpected"))).toBe(false);
+  });
 });
 
 describe("pasteurization tables", () => {

@@ -16,6 +16,15 @@ export function fromCelsius(celsius: number, unit: TemperatureUnit): number {
   return unit === "C" ? celsius : celsiusToFahrenheit(celsius);
 }
 
+/** Convert a Celsius temperature delta to Fahrenheit. Deltas scale by 9/5 and do not add 32. */
+export function celsiusDeltaToFahrenheit(deltaC: number): number {
+  return (deltaC * 9) / 5;
+}
+
+export function fromCelsiusDelta(deltaC: number, unit: TemperatureUnit): number {
+  return unit === "C" ? deltaC : celsiusDeltaToFahrenheit(deltaC);
+}
+
 export function roundTemp(value: number, digits = 2): number {
   const factor = 10 ** digits;
   return Math.round(value * factor) / factor;
