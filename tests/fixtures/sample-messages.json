@@ -1,0 +1,91 @@
+[
+  {
+    "command": "EVENT_APC_WIFI_LIST",
+    "payload": [
+      {
+        "cookerId": "EXAMPLE_COOKER_ID",
+        "type": "a7",
+        "pairedAt": "2026-12-30T19:13:08.846Z",
+        "name": "Anova Precision Cooker 3.0"
+      }
+    ]
+  },
+  {
+    "command": "EVENT_USER_STATE",
+    "payload": {
+      "isConnectedToAlexa": false,
+      "isConnectedToGoogleHome": false,
+      "sousVideSubscription": {
+        "hasValidSubscription": false,
+        "isLegacyAccount": false,
+        "renewalPeriod": "none",
+        "productId": ""
+      },
+      "ovenSubscription": {
+        "hasValidSubscription": false,
+        "isLegacyAccount": false,
+        "renewalPeriod": "none",
+        "productId": ""
+      }
+    }
+  },
+  {
+    "command": "EVENT_APC_STATE",
+    "payload": {
+      "cookerId": "EXAMPLE_COOKER_ID",
+      "type": "a7",
+      "state": {
+        "version": 1,
+        "updatedTimestamp": "2026-12-30T19:01:14Z",
+        "systemInfo": {
+          "deviceId": "EXAMPLE_COOKER_ID",
+          "online": true,
+          "firmwareVersion": "01.02.05",
+          "releaseTrack": "production",
+          "firmwareUpdatedTimestamp": "2026-12-30T17:46:05Z",
+          "lastConnectedTimestamp": "2026-12-30T17:46:16Z",
+          "lastDisconnectedTimestamp": "2026-12-30T17:46:16Z",
+          "hardwareVersion": "",
+          "triacsFailed": false
+        },
+        "state": {
+          "mode": "idle",
+          "temperatureUnit": "F",
+          "processedCommandIds": [
+            "be4096e7-35c9-47ab-8059-130ecfc800ce",
+            "8425c18a-b3f8-4e28-9216-69bd290e5403",
+            "65946e38-2902-4442-97bb-5aec086a9d64",
+            "c112034d-867f-41cc-8bda-db76386a85b8",
+            "27488417-2503-41ed-877a-3e6e61344dc0",
+            "1fea1499-ed32-4239-8600-08069066c101",
+            "165d4f15-7bc3-4088-b569-b300054096ae",
+            "6584efd2-aed3-490b-a649-c7e0ee55993a",
+            "da8a58f4-7391-4b79-ab7b-6b7a1e148319",
+            "dbaa5b70-6173-4bd7-aecd-25589b2a62de"
+          ],
+          "resumeAfterPowerInterruption": false
+        },
+        "nodes": {
+          "lowWater": {
+            "warning": false,
+            "empty": false
+          },
+          "waterTemperatureSensor": {
+            "current": {
+              "celsius": 0.28
+            },
+            "setpoint": {
+              "celsius": 54.47
+            },
+            "enabled": false
+          },
+          "timer": {
+            "mode": "idle",
+            "initial": 0
+          }
+        },
+        "metadata": {}
+      }
+    }
+  }
+]
