@@ -53,6 +53,7 @@ describe("MCP stdio server", () => {
       "wait_until",
       "get_cook_log",
       "verify_cook",
+      "get_cook_report",
       "export_cook_csv",
     ]);
 

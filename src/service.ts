@@ -12,8 +12,11 @@ import { evaluateCookGuards, evaluateStartReadiness } from "./safety/guards.js";
 import { StatusCache } from "./safety/status-cache.js";
 import { samplesToCsv } from "./telemetry/csv.js";
 import type { FoodKind } from "./telemetry/pasteurization.js";
+import { stopRecorderForCooker } from "./telemetry/recorder-control.js";
 import { spawnRecorder } from "./telemetry/spawn.js";
 import { CookStore, downsampleSamples } from "./telemetry/store.js";
+import { TimerPhaseStore, type StatusWithPhase } from "./telemetry/timer-phase.js";
+import { buildCookReport } from "./telemetry/report.js";
 import { verifyCook } from "./telemetry/verify.js";
 import { fromCelsius, roundTemp, type TemperatureUnit } from "./temperature.js";
 
@@ -24,6 +27,7 @@ export interface ServiceDeps {
   audit?: AuditLog;
   store?: CookStore;
   spawnRecorderFn?: typeof spawnRecorder;
+  stopRecorderFn?: typeof stopRecorderForCooker;
   now?: () => number;
 }
 
@@ -33,6 +37,8 @@ export class CookerService {
   readonly audit: AuditLog;
   readonly store: CookStore;
   private readonly spawnRecorderFn: typeof spawnRecorder;
+  private readonly stopRecorderFn: typeof stopRecorderForCooker;
+  private readonly timerPhase: TimerPhaseStore;
   private readonly now: () => number;
 
   constructor(private readonly deps: ServiceDeps) {
@@ -48,7 +54,24 @@ export class CookerService {
     this.audit = deps.audit ?? new AuditLog(deps.config.dataDir, deps.config.token);
     this.store = deps.store ?? new CookStore(deps.config.dataDir);
     this.spawnRecorderFn = deps.spawnRecorderFn ?? spawnRecorder;
+    this.stopRecorderFn = deps.stopRecorderFn ?? stopRecorderForCooker;
+    this.timerPhase = new TimerPhaseStore(deps.config.dataDir);
     this.now = deps.now ?? Date.now;
+  }
+
+  async resolveCookerId(cookerId?: string): Promise<string> {
+    if (cookerId) {
+      return cookerId;
+    }
+    const devices = await this.client.waitForDiscovery();
+    if (devices.length === 1 && devices[0]) {
+      return devices[0].cookerId;
+    }
+    throw new Error(
+      devices.length === 0
+        ? "No cookers found. Call list_devices after the cooker is online."
+        : "cookerId is required when more than one cooker is paired.",
+    );
   }
 
   async listDevices(): Promise<{ devices: DeviceInfo[] }> {
@@ -56,25 +79,28 @@ export class CookerService {
     return { devices };
   }
 
-  async getStatus(cookerId: string): Promise<Record<string, unknown>> {
+  async getStatus(cookerId?: string): Promise<Record<string, unknown>> {
+    const id = await this.resolveCookerId(cookerId);
     const devices = await this.client.waitForDiscovery();
-    const device = devices.find((item) => item.cookerId === cookerId);
+    const device = devices.find((item) => item.cookerId === id);
     if (!device && devices.length > 0) {
-      throw new Error(`Unknown cookerId ${cookerId}. Call list_devices first.`);
+      throw new Error(`Unknown cookerId ${id}. Call list_devices first.`);
     }
-    const status = await this.client.waitForStatus(cookerId);
+    const status = await this.timerPhase.observe(await this.client.waitForStatus(id));
     this.cache.record(status, this.now());
     return presentStatus(status, device);
   }
 
   async startCook(args: {
-    cookerId: string;
+    cookerId?: string;
     targetTemperature: number;
     unit: TemperatureUnit;
     timerSeconds: number;
     force?: boolean;
     reason?: string;
   }): Promise<Record<string, unknown>> {
+    const cookerId = await this.resolveCookerId(args.cookerId);
+    args = { ...args, cookerId };
     const requestId = randomUUID();
     const guards = evaluateCookGuards({
       targetTemperature: args.targetTemperature,
@@ -97,7 +123,7 @@ export class CookerService {
       return result;
     }
 
-    if (!this.cache.isFresh(args.cookerId, this.now())) {
+    if (!this.cache.isFresh(cookerId, this.now())) {
       const result = {
         outcome: "rejected",
         requestId,
@@ -115,7 +141,7 @@ export class CookerService {
       return result;
     }
 
-    const cached = this.cache.get(args.cookerId);
+    const cached = this.cache.get(cookerId);
     if (!cached) {
       throw new Error("Status cache missed after freshness check.");
     }
@@ -134,14 +160,16 @@ export class CookerService {
     }
 
     const devices = await this.client.waitForDiscovery();
-    const device = devices.find((item) => item.cookerId === args.cookerId);
+    const device = devices.find((item) => item.cookerId === cookerId);
     const type = device?.type ?? cached.status.type;
+
+    await this.stopRecorderFn(this.deps.config.dataDir, cookerId, "superseded_by_new_cook");
 
     // Send Celsius. Community reports show Fahrenheit CMD_APC_START can be ignored
     // unless the unit was primed first; converting avoids that silent failure.
     const commandResult = await this.client.startCook(
       {
-        cookerId: args.cookerId,
+        cookerId,
         type,
         targetTemperature: roundTemp(guards.targetC, 2),
         unit: "C",
@@ -154,7 +182,7 @@ export class CookerService {
     if (commandResult.outcome === "ok" || commandResult.outcome === "unknown") {
       await this.store.createCook({
         cookId,
-        cookerId: args.cookerId,
+        cookerId,
         deviceType: type,
         targetTemperatureC: guards.targetC,
         unit: args.unit,
@@ -166,7 +194,7 @@ export class CookerService {
       });
       this.spawnRecorderFn({
         cookId,
-        cookerId: args.cookerId,
+        cookerId,
         dataDir: this.deps.config.dataDir,
       });
     }
@@ -189,20 +217,26 @@ export class CookerService {
     return result;
   }
 
-  async stopCook(args: { cookerId: string; reason?: string }): Promise<Record<string, unknown>> {
+  async stopCook(args: { cookerId?: string; reason?: string }): Promise<Record<string, unknown>> {
+    const cookerId = await this.resolveCookerId(args.cookerId);
     const requestId = randomUUID();
     const devices = await this.client.waitForDiscovery();
-    const device = devices.find((item) => item.cookerId === args.cookerId);
-    const type = device?.type ?? this.cache.get(args.cookerId)?.status.type ?? "a7";
+    const device = devices.find((item) => item.cookerId === cookerId);
+    const type = device?.type ?? this.cache.get(cookerId)?.status.type ?? "a7";
+    await this.stopRecorderFn(
+      this.deps.config.dataDir,
+      cookerId,
+      args.reason?.trim() || "stop_cook",
+    );
     const commandResult = await this.client.stopCook(
-      { cookerId: args.cookerId, type },
+      { cookerId, type },
       requestId,
     );
     await this.audit.append({
       timestamp: new Date(this.now()).toISOString(),
       requestId,
       command: "CMD_APC_STOP",
-      args,
+      args: { ...args, cookerId },
       reason: args.reason,
       result: commandResult,
     });
@@ -210,16 +244,17 @@ export class CookerService {
   }
 
   async setUnit(args: {
-    cookerId: string;
+    cookerId?: string;
     unit: TemperatureUnit;
     reason?: string;
   }): Promise<Record<string, unknown>> {
+    const cookerId = await this.resolveCookerId(args.cookerId);
     const requestId = randomUUID();
     const devices = await this.client.waitForDiscovery();
-    const device = devices.find((item) => item.cookerId === args.cookerId);
+    const device = devices.find((item) => item.cookerId === cookerId);
     const type = device?.type ?? "a7";
     const commandResult = await this.client.setUnit(
-      { cookerId: args.cookerId, type, unit: args.unit },
+      { cookerId, type, unit: args.unit },
       requestId,
     );
     await this.audit.append({
@@ -234,21 +269,22 @@ export class CookerService {
   }
 
   async waitUntil(args: {
-    cookerId: string;
+    cookerId?: string;
     condition: "bath_at_target" | "timer_done";
     timeoutSeconds?: number;
     toleranceC?: number;
   }): Promise<Record<string, unknown>> {
+    const cookerId = await this.resolveCookerId(args.cookerId);
     const timeoutSeconds = Math.min(
       Math.max(1, args.timeoutSeconds ?? DEFAULT_WAIT_SECONDS),
       MAX_WAIT_SECONDS,
     );
     const deadline = this.now() + timeoutSeconds * 1000;
     const tolerance = args.toleranceC ?? 0.5;
-    let last: CookerStatus | undefined;
+    let last: StatusWithPhase | undefined;
 
     while (this.now() <= deadline) {
-      last = await this.client.refreshStatus(args.cookerId);
+      last = await this.timerPhase.observe(await this.client.refreshStatus(cookerId));
       if (args.condition === "bath_at_target") {
         if (
           last.currentTemperatureC !== null &&
@@ -257,10 +293,7 @@ export class CookerService {
         ) {
           return { reached: true, condition: args.condition, status: presentStatus(last) };
         }
-      } else if (
-        last.timerRunning === false &&
-        (last.timerRemainingSeconds === 0 || last.cooking === false)
-      ) {
+      } else if (last.timerDone || last.cooking === false) {
         return { reached: true, condition: args.condition, status: presentStatus(last) };
       }
       await sleep(1000);
@@ -324,6 +357,27 @@ export class CookerService {
     }) as unknown as Record<string, unknown>;
   }
 
+  async getCookReport(args: {
+    cookId?: string;
+    food?: FoodKind;
+    thicknessMm?: number;
+  }): Promise<Record<string, unknown>> {
+    const cookId = args.cookId ?? (await this.store.latestCookId());
+    if (!cookId) {
+      throw new Error("No cook logs found.");
+    }
+    const meta = await this.store.readMeta(cookId);
+    const samples = await this.store.readSamples(cookId);
+    const events = await this.store.readEvents(cookId);
+    return buildCookReport({
+      meta,
+      samples,
+      events,
+      food: args.food,
+      thicknessMm: args.thicknessMm,
+    }) as unknown as Record<string, unknown>;
+  }
+
   async exportCookCsv(args: { cookId?: string }): Promise<Record<string, unknown>> {
     const cookId = args.cookId ?? (await this.store.latestCookId());
     if (!cookId) {
@@ -342,7 +396,12 @@ export class CookerService {
   }
 }
 
-function presentStatus(status: CookerStatus, device?: DeviceInfo): Record<string, unknown> {
+function presentStatus(
+  status: CookerStatus | StatusWithPhase,
+  device?: DeviceInfo,
+): Record<string, unknown> {
+  const timerDone = "timerDone" in status ? status.timerDone : false;
+  const phase = "phase" in status ? status.phase : status.cooking ? "cooking_timer" : "idle";
   return {
     cookerId: status.cookerId,
     name: device?.name ?? null,
@@ -364,6 +423,8 @@ function presentStatus(status: CookerStatus, device?: DeviceInfo): Record<string
     timerSeconds: status.timerSeconds,
     timerRemainingSeconds: status.timerRemainingSeconds,
     timerRunning: status.timerRunning,
+    timerDone,
+    phase,
     lowWater: status.lowWater,
     lowWaterWarning: status.lowWaterWarning,
     error: status.error,

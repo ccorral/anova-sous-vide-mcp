@@ -1,0 +1,100 @@
+[
+  {
+    "note": "Observed on a live Precision Cooker 3.0: while the cook timer is running.",
+    "command": "EVENT_APC_STATE",
+    "payload": {
+      "cookerId": "EXAMPLE_COOKER_ID",
+      "type": "a7",
+      "state": {
+        "version": 1,
+        "updatedTimestamp": "2026-12-30T20:10:00Z",
+        "systemInfo": {
+          "deviceId": "EXAMPLE_COOKER_ID",
+          "online": true,
+          "firmwareVersion": "01.02.05",
+          "triacsFailed": false
+        },
+        "state": { "mode": "cook", "temperatureUnit": "F" },
+        "nodes": {
+          "lowWater": { "warning": false, "empty": false },
+          "waterTemperatureSensor": {
+            "current": { "celsius": 48.89 },
+            "setpoint": { "celsius": 48.89 },
+            "enabled": true
+          },
+          "timer": {
+            "mode": "running",
+            "initial": 180,
+            "startedAtTimestamp": "2026-12-30T20:09:00Z"
+          }
+        },
+        "cook": { "activeStageMode": "running" }
+      }
+    }
+  },
+  {
+    "note": "Timer remaining hits 0; cooking stays true and the bath keeps holding temperature.",
+    "command": "EVENT_APC_STATE",
+    "payload": {
+      "cookerId": "EXAMPLE_COOKER_ID",
+      "type": "a7",
+      "state": {
+        "version": 1,
+        "updatedTimestamp": "2026-12-30T20:10:05Z",
+        "systemInfo": {
+          "deviceId": "EXAMPLE_COOKER_ID",
+          "online": true,
+          "firmwareVersion": "01.02.05",
+          "triacsFailed": false
+        },
+        "state": { "mode": "cook", "temperatureUnit": "F" },
+        "nodes": {
+          "lowWater": { "warning": false, "empty": false },
+          "waterTemperatureSensor": {
+            "current": { "celsius": 48.92 },
+            "setpoint": { "celsius": 48.89 },
+            "enabled": true
+          },
+          "timer": {
+            "mode": "running",
+            "initial": 180,
+            "startedAtTimestamp": "2026-12-30T20:07:05Z"
+          }
+        },
+        "cook": { "activeStageMode": "running" }
+      }
+    }
+  },
+  {
+    "note": "Next state message resets remaining to the full timer and sets timerRunning false. Cooker is holding after timer.",
+    "command": "EVENT_APC_STATE",
+    "payload": {
+      "cookerId": "EXAMPLE_COOKER_ID",
+      "type": "a7",
+      "state": {
+        "version": 1,
+        "updatedTimestamp": "2026-12-30T20:10:06Z",
+        "systemInfo": {
+          "deviceId": "EXAMPLE_COOKER_ID",
+          "online": true,
+          "firmwareVersion": "01.02.05",
+          "triacsFailed": false
+        },
+        "state": { "mode": "cook", "temperatureUnit": "F" },
+        "nodes": {
+          "lowWater": { "warning": false, "empty": false },
+          "waterTemperatureSensor": {
+            "current": { "celsius": 48.90 },
+            "setpoint": { "celsius": 48.89 },
+            "enabled": true
+          },
+          "timer": {
+            "mode": "idle",
+            "initial": 180
+          }
+        },
+        "cook": { "activeStageMode": "running" }
+      }
+    }
+  }
+]

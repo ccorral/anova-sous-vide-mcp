@@ -21,7 +21,11 @@ export function createServer(service: CookerService): McpServer {
     version: "1.0.0",
   });
 
-  const cookerId = z.string().min(1).describe("Anova cookerId from list_devices");
+  const cookerId = z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Anova cookerId from list_devices. Optional when the account has exactly one cooker.");
 
   server.registerTool(
     "list_devices",
@@ -171,6 +175,26 @@ export function createServer(service: CookerService): McpServer {
     async (args) => {
       try {
         return jsonResult(await service.verifyCook(args));
+      } catch (error) {
+        return errorResult(service.wrapError(error));
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_cook_report",
+    {
+      description:
+        "Return one compact cook report: verdict, reasons, dual-unit stats, marker events, and a chart series of at most 60 points in the cook's unit.",
+      inputSchema: z.object({
+        cookId: z.string().optional(),
+        food: z.enum(["poultry", "beef", "pork"]).optional(),
+        thicknessMm: z.number().positive().optional(),
+      }),
+    },
+    async (args) => {
+      try {
+        return jsonResult(await service.getCookReport(args));
       } catch (error) {
         return errorResult(service.wrapError(error));
       }

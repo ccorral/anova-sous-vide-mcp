@@ -18,6 +18,7 @@ export interface MockDevice {
   currentC: number;
   targetC: number;
   cooking: boolean;
+  timerRunning: boolean;
   timerSeconds: number;
   unit: "C" | "F";
   online: boolean;
@@ -45,6 +46,7 @@ export async function startMockAnova(options?: {
     currentC: 0.28,
     targetC: 54.47,
     cooking: false,
+    timerRunning: false,
     timerSeconds: 0,
     unit: "F",
     online: true,
@@ -75,12 +77,14 @@ export async function startMockAnova(options?: {
       const payload = (message.payload ?? {}) as Record<string, unknown>;
       if (command === "CMD_APC_START") {
         device.cooking = true;
+        device.timerRunning = true;
         device.sensorEnabled = true;
         device.targetC = Number(payload.targetTemperature);
         device.timerSeconds = Number(payload.timer);
       }
       if (command === "CMD_APC_STOP") {
         device.cooking = false;
+        device.timerRunning = false;
         device.sensorEnabled = false;
       }
       if (command === "CMD_APC_SET_TEMPERATURE_UNIT") {
@@ -191,10 +195,11 @@ function stateMessage(device: MockDevice) {
     setpoint: { celsius: device.targetC },
     enabled: device.sensorEnabled || device.cooking,
   };
+  const timerRunning = device.timerRunning;
   payload.state.nodes.timer = {
-    mode: device.cooking ? "running" : "idle",
+    mode: timerRunning ? "running" : "idle",
     initial: device.timerSeconds,
-    ...(device.cooking ? { startedAtTimestamp: new Date().toISOString() } : {}),
+    ...(timerRunning ? { startedAtTimestamp: new Date(Date.now() - 5_000).toISOString() } : {}),
   };
   return { command: "EVENT_APC_STATE", payload };
 }

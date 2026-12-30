@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { writeActiveRecorder } from "./recorder-control.js";
 
 export function spawnRecorder(options: {
   cookId: string;
@@ -25,5 +27,15 @@ export function spawnRecorder(options: {
     },
   );
   child.unref();
+  if (child.pid) {
+    const cookDir = join(options.dataDir, "cooks", options.cookId);
+    mkdirSync(cookDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(cookDir, "recorder.pid"), `${child.pid}\n`, { mode: 0o600 });
+    void writeActiveRecorder(options.dataDir, {
+      cookId: options.cookId,
+      cookerId: options.cookerId,
+      pid: child.pid,
+    });
+  }
   return child.pid;
 }
