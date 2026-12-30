@@ -21,7 +21,8 @@ export interface CookSample {
   currentC: number | null;
   targetC: number | null;
   timerRemainingSeconds: number | null;
-  timerRunning: boolean;
+  /** Absent on cooks recorded before timerRunning was stored on each sample. */
+  timerRunning?: boolean;
   mode: string;
   cooking: boolean;
   lowWater: boolean;
