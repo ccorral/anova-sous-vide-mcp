@@ -1,0 +1,22 @@
+title = "anova-sous-vide-mcp"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "anova-pat"
+description = "Anova personal access token"
+regex = '''anova-[A-Za-z0-9_-]{16,}'''
+keywords = ["anova-"]
+
+[allowlist]
+description = "Documentation placeholders and test fixtures"
+paths = [
+  '''README\.md''',
+  '''tests/.*''',
+]
+regexes = [
+  '''anova-<[^>]+>''',
+  '''anova-test-token-not-real''',
+  '''anova-example-token-value''',
+]
