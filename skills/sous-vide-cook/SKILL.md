@@ -33,11 +33,13 @@ Start only after the user gives an explicit go in this chat. Do not start from a
 
 Within 60 seconds of a fresh `get_status`, call `start_cook` with the planned temperature, unit, `timerSeconds`, and a short `reason`. If the status is stale, call `get_status` again first.
 
-The timer cannot be changed mid-cook. To change time or temperature, stop and start a new cook, and say that plainly before doing it. A new start still needs a fresh `get_status` and a new explicit go.
+If the plan is to preheat first and add food later, start the bath with `start_cook`, wait until the bath is at target, then put the food in only after the user says so. Within 60 seconds of a fresh `get_status`, call `food_in` with the planned cook `timerSeconds`. `food_in` stops and immediately restarts the same cook at the same target with that fresh timer. It uses the same safety guards as `start_cook` and keeps the same `cookId`.
+
+The timer cannot be changed mid-cook except through `food_in` at the food-in moment, or by stopping and starting a new cook. Say that plainly before doing either. A new start still needs a fresh `get_status` and a new explicit go.
 
 ## 4. Watch and alert
 
-Poll `get_status` about every 30 seconds, or use `wait_until`.
+Poll `get_status` about every 30 seconds, or use `wait_until`. Check `recorder.running` and `recorder.lastSampleAt`. If recording has stopped while the cooker is still cooking, preheating, or holding after the timer, call `ensure_recorder`. Do not treat a timer start, timer done, hold, or reconnect as the end of the cook.
 
 Alert the user when:
 
@@ -56,7 +58,7 @@ At timer done, ask whether to stop or keep holding. If they choose stop, call `s
 Call `get_cook_report` and `verify_cook`. Reply with:
 
 1. One sentence that includes the verdict.
-2. One temperature-versus-target chart with the three markers `target_reached`, `timer_started`, and `timer_done`, using whatever chart the client can render. If it cannot chart, show a short table from `chart.points` or the CSV from `export_cook_csv`.
+2. One temperature-versus-target chart with the markers `target_reached`, `timer_started`, `timer_done`, and `food_in` when food went in after preheat, using whatever chart the client can render. If it cannot chart, show a short table from `chart.points` or the CSV from `export_cook_csv`.
 3. A small stats table from `stats` (start, target, peak, time to target, hold minutes, duration) in both °F and °C.
 4. At most three bullets.
 

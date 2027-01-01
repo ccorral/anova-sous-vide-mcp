@@ -118,3 +118,20 @@ export interface SetUnitPayload {
   type: string;
   unit: TemperatureUnit;
 }
+
+export interface ExportTelemetryPayload {
+  deviceId: string;
+  startTime: string;
+  endTime: string;
+}
+
+export interface ExportTelemetryResult {
+  outcome: "ok" | "rejected" | "unknown";
+  requestId: string;
+  status?: string;
+  detail?: string;
+  downloadUrls?: string[];
+  deviceId?: string;
+  startTime?: string;
+  endTime?: string;
+}

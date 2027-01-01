@@ -137,8 +137,10 @@ Or, after cloning:
 | Tool | Purpose |
 | --- | --- |
 | `list_devices` | Paired APC devices (`cookerId`, name, type) |
-| `get_status` | Current temp, target, timer remaining, `timerDone`, `phase`, mode, online/low-water/error. `cookerId` is optional when exactly one cooker is paired. |
+| `get_status` | Current temp, target, timer remaining, `timerDone`, `phase`, mode, online/low-water/error, and `recorder: { running, lastSampleAt, cookId }`. `cookerId` is optional when exactly one cooker is paired. |
 | `start_cook` | Start a guarded cook; starts the telemetry recorder and stops any prior recorder on that cooker |
+| `food_in` | After preheat, stop and immediately restart the active cook at the same target with a fresh `timerSeconds`. Same guards and fresh-status rule as `start_cook`. Keeps the same `cookId` and writes a `food_in` marker. |
+| `ensure_recorder` | Restart recording for the active cook if the recorder is not running. Idempotent. |
 | `stop_cook` | Stop the current cook and end that cook's recorder |
 | `set_unit` | Set display unit to `C` or `F` |
 | `wait_until` | Bounded wait for `bath_at_target` or `timer_done` (default 10 min, max 25 min) |
@@ -146,6 +148,7 @@ Or, after cloning:
 | `verify_cook` | Structured pass/warn/fail verdict from the cook log |
 | `get_cook_report` | One compact report: verdict, dual-unit stats, marker events, and a ≤60-point chart series |
 | `export_cook_csv` | CSV of samples for charting in any tool |
+| `export_telemetry` | **Experimental.** Thin wrapper for undocumented/unstable `CMD_EXPORT_TELEMETRY`. Date range `YYYY-MM-DD`, max 14 days, start no more than 90 days back. A live Precision Cooker 3.0 returned `RESPONSE` status error / HTTP 500 for every range; those errors are returned as-is. |
 
 Typical flow: `list_devices` → `get_status` → `start_cook` → `wait_until` → later `verify_cook` / `get_cook_log`.
 
@@ -175,7 +178,9 @@ The MCP server is a short-lived stdio process. Anova also closes websocket conne
 - writes one JSONL sample per `EVENT_APC_STATE` for that cooker
 - reconnects if the socket drops
 - logs `target_reached`, `timer_started`, `timer_done`, and `stop_requested` as explicit marker events
-- stops on `stop_cook`, a new `start_cook` for the same cooker, or after the cook returns to idle
+- stops on `stop_cook`, a new `start_cook` for the same cooker, or after the cooker is idle (`cooking: false` and mode idle)
+- does **not** stop on timer start, timer done, holding after the timer, a pause in state updates, or a reconnect
+- writes errors and exit reasons to `cooks/<cookId>/recorder.log`
 
 You can also start it yourself with the `record` subcommand. Logs live under:
 
@@ -186,6 +191,7 @@ You can also start it yourself with the `record` subcommand. Logs live under:
   cooks/<cookId>/meta.json
   cooks/<cookId>/samples.jsonl
   cooks/<cookId>/events.jsonl
+  cooks/<cookId>/recorder.log
 ```
 
 `get_cook_log` returns `chart: { x: "t", y: ["currentC", "targetC"], points: [...] }` so an assistant can plot temperature over time without reshaping the data.

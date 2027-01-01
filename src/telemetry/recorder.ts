@@ -1,12 +1,25 @@
-import { writeFile, unlink } from "node:fs/promises";
+import { appendFile, writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { AnovaClient } from "../anova/client.js";
 import type { CookerStatus } from "../anova/types.js";
 import type { AppConfig } from "../config.js";
 import { safeErrorMessage } from "../redact.js";
-import { stopRequested } from "./recorder-control.js";
+import { foodInRestart, stopRequested } from "./recorder-control.js";
 import { CookStore } from "./store.js";
 import { nextTimerPhase, type TimerPhaseState } from "./timer-phase.js";
+
+export function cookerIsActive(status: CookerStatus): boolean {
+  if (!status.cooking && status.mode === "idle") {
+    return false;
+  }
+  return (
+    status.cooking ||
+    status.timerRunning ||
+    status.mode === "cooking" ||
+    status.mode === "preheating" ||
+    status.mode === "keeping_warm"
+  );
+}
 
 export interface RecorderOptions {
   cookId: string;
@@ -18,10 +31,21 @@ export interface RecorderOptions {
 export async function runRecorder(options: RecorderOptions): Promise<void> {
   const store = new CookStore(options.config.dataDir);
   const pidPath = join(store.cookDir(options.cookId), "recorder.pid");
+  const logPath = join(store.cookDir(options.cookId), "recorder.log");
   await writeFile(pidPath, `${process.pid}\n`, { mode: 0o600 });
+
+  const logLine = async (message: string) => {
+    const line = `${new Date().toISOString()} ${message}\n`;
+    try {
+      await appendFile(logPath, line, { mode: 0o600 });
+    } catch {
+      // Logging must not stop the recorder.
+    }
+  };
 
   const idleStopMs = options.idleStopMs ?? 90_000;
   let lastCookingAt = Date.now();
+  let idleSince: number | null = null;
   let sawCooking = false;
   let loggedStop = false;
   let loggedTimerDone = false;
@@ -51,6 +75,7 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
       detail: reason,
     });
     await store.updateMeta(options.cookId, { endedAt: new Date().toISOString() });
+    await logLine(`recorder_stopped ${reason}`);
     try {
       await unlink(pidPath);
     } catch {
@@ -106,19 +131,29 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
         detail: `${status.currentTemperatureC.toFixed(2)}C`,
       });
     }
-    if (status.cooking) {
+    if (cookerIsActive(status)) {
       sawCooking = true;
       loggedStop = false;
+      idleSince = null;
       lastCookingAt = Date.now();
-    } else if (sawCooking && !loggedStop) {
-      loggedStop = true;
-      const requested = await stopRequested(options.config.dataDir, options.cookId);
-      if (!requested) {
-        await store.appendEvent(options.cookId, {
-          t: new Date().toISOString(),
-          type: "unexpected_stop",
-          detail: status.mode,
-        });
+    } else if (sawCooking) {
+      const restarting = await foodInRestart(options.config.dataDir, options.cookId);
+      if (restarting) {
+        idleSince = null;
+        loggedStop = false;
+      } else {
+        idleSince ??= Date.now();
+        if (!loggedStop) {
+          loggedStop = true;
+          const requested = await stopRequested(options.config.dataDir, options.cookId);
+          if (!requested) {
+            await store.appendEvent(options.cookId, {
+              t: new Date().toISOString(),
+              type: "unexpected_stop",
+              detail: status.mode,
+            });
+          }
+        }
       }
     }
     if (status.lowWater) {
@@ -149,10 +184,12 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
 
       await client.connect();
       connectCount += 1;
+      lastSampleAt = Date.now();
       await store.appendEvent(options.cookId, {
         t: new Date().toISOString(),
         type: connectCount === 1 ? "recorder_connected" : "reconnect",
       });
+      await logLine(connectCount === 1 ? "recorder_connected" : "reconnect");
 
       try {
         await handleStatus(await client.waitForStatus(options.cookerId, 10_000));
@@ -175,13 +212,18 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
               });
             }
           });
+          if (!client.isOpen()) {
+            cleanup();
+            resolve();
+            return;
+          }
           const silentFor = Date.now() - (lastSampleAt || lastCookingAt);
           if (silentFor > 45_000) {
             cleanup();
             resolve();
             return;
           }
-          if (sawCooking && Date.now() - lastCookingAt > idleStopMs) {
+          if (idleSince !== null && Date.now() - idleSince > idleStopMs) {
             void store
               .appendEvent(options.cookId, {
                 t: new Date().toISOString(),
@@ -206,11 +248,13 @@ export async function runRecorder(options: RecorderOptions): Promise<void> {
         };
       });
     } catch (error) {
+      const detail = safeErrorMessage(error, options.config.token);
       await store.appendEvent(options.cookId, {
         t: new Date().toISOString(),
         type: "recorder_error",
-        detail: safeErrorMessage(error, options.config.token),
+        detail,
       });
+      await logLine(`recorder_error ${detail}`);
       await sleep(3_000);
     } finally {
       await client.disconnect();

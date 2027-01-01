@@ -10,6 +10,7 @@ export const MARKER_TYPES = [
   "requested_stop",
   "unexpected_stop",
   "legacy_ambiguous_stop",
+  "food_in",
 ] as const;
 
 export interface MarkerEvent {

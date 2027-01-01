@@ -49,6 +49,30 @@ export async function markStopRequested(
   });
 }
 
+export async function markFoodInRestart(dataDir: string, cookId: string): Promise<void> {
+  const store = new CookStore(dataDir);
+  await writeFile(join(store.cookDir(cookId), "food-in-restart"), "1\n", { mode: 0o600 });
+}
+
+export async function clearFoodInRestart(dataDir: string, cookId: string): Promise<void> {
+  try {
+    await writeFile(join(dataDir, "cooks", cookId, "food-in-restart"), "", { mode: 0o600 });
+    const { unlink } = await import("node:fs/promises");
+    await unlink(join(dataDir, "cooks", cookId, "food-in-restart"));
+  } catch {
+    // already cleared
+  }
+}
+
+export async function foodInRestart(dataDir: string, cookId: string): Promise<boolean> {
+  try {
+    await readFile(join(dataDir, "cooks", cookId, "food-in-restart"), "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function stopRequested(dataDir: string, cookId: string): Promise<boolean> {
   try {
     await readFile(join(dataDir, "cooks", cookId, "stop-requested"), "utf8");
@@ -105,6 +129,15 @@ function killPid(pid: number): void {
     process.kill(pid, "SIGTERM");
   } catch {
     // already exited
+  }
+}
+
+export function pidIsRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
   }
 }
 

@@ -48,12 +48,15 @@ describe("MCP stdio server", () => {
       "list_devices",
       "get_status",
       "start_cook",
+      "food_in",
+      "ensure_recorder",
       "stop_cook",
       "set_unit",
       "wait_until",
       "get_cook_log",
       "verify_cook",
       "get_cook_report",
+      "export_telemetry",
       "export_cook_csv",
     ]);
 

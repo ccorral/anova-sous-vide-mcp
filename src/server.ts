@@ -85,6 +85,46 @@ export function createServer(service: CookerService): McpServer {
   );
 
   server.registerTool(
+    "food_in",
+    {
+      description:
+        "Mark food going into a preheated bath. Stops and immediately restarts the active cook at the same target with a fresh timerSeconds. Same safety guards and fresh get_status rule as start_cook. Keeps the same cookId and writes a food_in marker.",
+      inputSchema: z.object({
+        cookerId,
+        timerSeconds: z.number().positive().describe("Fresh cook timer in seconds, starting when food goes in"),
+        force: z.boolean().optional(),
+        reason: z.string().optional(),
+      }),
+    },
+    async (args) => {
+      try {
+        return jsonResult(await service.foodIn(args));
+      } catch (error) {
+        return errorResult(service.wrapError(error));
+      }
+    },
+  );
+
+  server.registerTool(
+    "ensure_recorder",
+    {
+      description:
+        "Restart telemetry recording for the active cook if the recorder is not running. Idempotent: does not start a second recorder when one is already alive.",
+      inputSchema: z.object({
+        cookerId,
+        cookId: z.string().optional(),
+      }),
+    },
+    async (args) => {
+      try {
+        return jsonResult(await service.ensureRecorder(args));
+      } catch (error) {
+        return errorResult(service.wrapError(error));
+      }
+    },
+  );
+
+  server.registerTool(
     "stop_cook",
     {
       description: "Stop the current cook on a cooker.",
@@ -195,6 +235,26 @@ export function createServer(service: CookerService): McpServer {
     async (args) => {
       try {
         return jsonResult(await service.getCookReport(args));
+      } catch (error) {
+        return errorResult(service.wrapError(error));
+      }
+    },
+  );
+
+  server.registerTool(
+    "export_telemetry",
+    {
+      description:
+        "Experimental wrapper for Anova CMD_EXPORT_TELEMETRY. Requests historical device telemetry for a YYYY-MM-DD range of at most 14 days, starting no more than 90 days back. Live Precision Cooker 3.0 calls have returned HTTP 500 from Anova; errors are returned as-is.",
+      inputSchema: z.object({
+        cookerId,
+        startDate: z.string().describe("Start date YYYY-MM-DD"),
+        endDate: z.string().describe("End date YYYY-MM-DD"),
+      }),
+    },
+    async (args) => {
+      try {
+        return jsonResult(await service.exportTelemetry(args));
       } catch (error) {
         return errorResult(service.wrapError(error));
       }
