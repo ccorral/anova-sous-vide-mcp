@@ -1,0 +1,13 @@
+{"t":"2027-01-01T16:04:36.401Z","type":"cook_started","detail":"target 68.33333333333333C for 9900s"}
+{"t":"2027-01-01T16:04:36.628Z","type":"recorder_started"}
+{"t":"2027-01-01T16:04:37.111Z","type":"recorder_connected"}
+{"t":"2027-01-01T16:18:48.448Z","type":"cook_finished"}
+{"t":"2027-01-01T16:18:48.457Z","type":"target_reached","detail":"67.76C"}
+{"t":"2027-01-01T16:18:48.457Z","type":"recorder_stopped","detail":"cook_finished"}
+{"t":"2027-01-01T16:44:40.089Z","type":"recorder_started"}
+{"t":"2027-01-01T16:44:40.507Z","type":"recorder_connected"}
+{"t":"2027-01-01T16:44:40.612Z","type":"timer_started"}
+{"t":"2027-01-01T16:44:40.613Z","type":"target_reached","detail":"68.36C"}
+{"t":"2027-01-01T16:46:30.522Z","type":"reconnect"}
+{"t":"2027-01-01T16:48:22.876Z","type":"cook_finished"}
+{"t":"2027-01-01T16:48:22.888Z","type":"recorder_stopped","detail":"cook_finished"}

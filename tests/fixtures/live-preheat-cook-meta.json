@@ -1,0 +1,13 @@
+{
+  "cookId": "1821da03-0af3-4c28-950b-958855676204",
+  "cookerId": "EXAMPLE_COOKER_ID",
+  "deviceType": "a7",
+  "targetTemperatureC": 68.33333333333333,
+  "unit": "F",
+  "timerSeconds": 9900,
+  "startedAt": "2027-01-01T16:04:36.401Z",
+  "requestId": "ae7c9acd-7171-4320-aac8-8dd4eee5f4e8",
+  "forced": false,
+  "reason": "Three-cup chicken (thighs + breasts) for potluck; Carlos said water is in",
+  "endedAt": "2027-01-01T16:48:22.888Z"
+}

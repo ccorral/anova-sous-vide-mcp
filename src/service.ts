@@ -12,7 +12,14 @@ import { evaluateCookGuards, evaluateStartReadiness } from "./safety/guards.js";
 import { StatusCache } from "./safety/status-cache.js";
 import { samplesToCsv } from "./telemetry/csv.js";
 import type { FoodKind } from "./telemetry/pasteurization.js";
-import { stopRecorderForCooker } from "./telemetry/recorder-control.js";
+import {
+  clearFoodInRestart,
+  markFoodInRestart,
+  pidIsRunning,
+  readActiveRecorders,
+  recorderPid,
+  stopRecorderForCooker,
+} from "./telemetry/recorder-control.js";
 import { spawnRecorder } from "./telemetry/spawn.js";
 import { CookStore, downsampleSamples } from "./telemetry/store.js";
 import { TimerPhaseStore, type StatusWithPhase } from "./telemetry/timer-phase.js";
@@ -88,7 +95,10 @@ export class CookerService {
     }
     const status = await this.timerPhase.observe(await this.client.waitForStatus(id));
     this.cache.record(status, this.now());
-    return presentStatus(status, device);
+    return {
+      ...presentStatus(status, device),
+      recorder: await this.recorderHealth(id),
+    };
   }
 
   async startCook(args: {
@@ -378,6 +388,202 @@ export class CookerService {
     }) as unknown as Record<string, unknown>;
   }
 
+  async ensureRecorder(args: { cookerId?: string; cookId?: string } = {}): Promise<Record<string, unknown>> {
+    const cookerId = await this.resolveCookerId(args.cookerId);
+    const cookId = args.cookId ?? (await this.activeCookId(cookerId));
+    if (!cookId) {
+      throw new Error("No active cook found to record.");
+    }
+    const meta = await this.store.readMeta(cookId);
+    if (meta.cookerId !== cookerId) {
+      throw new Error(`Cook ${cookId} does not belong to cooker ${cookerId}.`);
+    }
+    const health = await this.recorderHealth(cookerId, cookId);
+    if (health.running) {
+      return { outcome: "ok", restarted: false, recorder: health };
+    }
+    if (meta.endedAt) {
+      await this.store.updateMeta(cookId, { endedAt: undefined });
+    }
+    this.spawnRecorderFn({
+      cookId,
+      cookerId,
+      dataDir: this.deps.config.dataDir,
+    });
+    return {
+      outcome: "ok",
+      restarted: true,
+      recorder: await this.recorderHealth(cookerId, cookId),
+    };
+  }
+
+  async foodIn(args: {
+    cookerId?: string;
+    timerSeconds: number;
+    force?: boolean;
+    reason?: string;
+  }): Promise<Record<string, unknown>> {
+    const cookerId = await this.resolveCookerId(args.cookerId);
+    const requestId = randomUUID();
+    const cookId = await this.activeCookId(cookerId);
+    if (!cookId) {
+      const result = {
+        outcome: "rejected",
+        requestId,
+        detail: "food_in requires an active cook. Start the bath with start_cook first.",
+      };
+      await this.audit.append({
+        timestamp: new Date(this.now()).toISOString(),
+        requestId,
+        command: "food_in",
+        args: { ...args, cookerId },
+        reason: args.reason,
+        result,
+      });
+      return result;
+    }
+
+    const meta = await this.store.readMeta(cookId);
+    const guards = evaluateCookGuards({
+      targetTemperature: meta.targetTemperatureC,
+      unit: "C",
+      timerSeconds: args.timerSeconds,
+      force: args.force,
+      reason: args.reason,
+    });
+    if (!guards.ok) {
+      const result = { outcome: "rejected", requestId, violations: guards.violations };
+      await this.audit.append({
+        timestamp: new Date(this.now()).toISOString(),
+        requestId,
+        command: "food_in",
+        args: { ...args, cookerId, cookId },
+        reason: args.reason,
+        result,
+      });
+      return result;
+    }
+
+    if (!this.cache.isFresh(cookerId, this.now())) {
+      const result = {
+        outcome: "rejected",
+        requestId,
+        detail: "food_in requires a clean get_status for this cooker within the last 60 seconds.",
+      };
+      await this.audit.append({
+        timestamp: new Date(this.now()).toISOString(),
+        requestId,
+        command: "food_in",
+        args: { ...args, cookerId, cookId },
+        reason: args.reason,
+        result,
+      });
+      return result;
+    }
+
+    const cached = this.cache.get(cookerId);
+    if (!cached) {
+      throw new Error("Status cache missed after freshness check.");
+    }
+    const readiness = evaluateStartReadiness(cached.status);
+    if (readiness.length > 0) {
+      const result = { outcome: "rejected", requestId, violations: readiness };
+      await this.audit.append({
+        timestamp: new Date(this.now()).toISOString(),
+        requestId,
+        command: "food_in",
+        args: { ...args, cookerId, cookId },
+        reason: args.reason,
+        result,
+      });
+      return result;
+    }
+
+    const devices = await this.client.waitForDiscovery();
+    const device = devices.find((item) => item.cookerId === cookerId);
+    const type = device?.type ?? meta.deviceType;
+
+    await markFoodInRestart(this.deps.config.dataDir, cookId);
+    const stopResult = await this.client.stopCook({ cookerId, type }, randomUUID());
+    const startResult = await this.client.startCook(
+      {
+        cookerId,
+        type,
+        targetTemperature: roundTemp(meta.targetTemperatureC, 2),
+        unit: "C",
+        timer: Math.round(args.timerSeconds),
+      },
+      requestId,
+    );
+    await this.store.appendEvent(cookId, {
+      t: new Date(this.now()).toISOString(),
+      type: "food_in",
+      detail: `timer ${Math.round(args.timerSeconds)}s`,
+    });
+    await this.store.updateMeta(cookId, {
+      timerSeconds: Math.round(args.timerSeconds),
+      endedAt: undefined,
+    });
+    await clearFoodInRestart(this.deps.config.dataDir, cookId);
+    await this.ensureRecorder({ cookerId, cookId });
+
+    const result = {
+      ...startResult,
+      cookId,
+      stopOutcome: stopResult.outcome,
+      targetTemperatureC: roundTemp(meta.targetTemperatureC, 2),
+      timerSeconds: Math.round(args.timerSeconds),
+      forced: guards.forced,
+    };
+    await this.audit.append({
+      timestamp: new Date(this.now()).toISOString(),
+      requestId,
+      command: "food_in",
+      args: { ...args, cookerId, cookId, forced: guards.forced },
+      reason: args.reason,
+      result,
+    });
+    return result;
+  }
+
+  async exportTelemetry(args: {
+    cookerId?: string;
+    startDate: string;
+    endDate: string;
+  }): Promise<Record<string, unknown>> {
+    const cookerId = await this.resolveCookerId(args.cookerId);
+    const requestId = randomUUID();
+    const rangeError = validateExportRange(args.startDate, args.endDate, new Date(this.now()));
+    if (rangeError) {
+      return {
+        outcome: "rejected",
+        experimental: true,
+        requestId,
+        detail: rangeError,
+      };
+    }
+    const result = await this.client.exportTelemetry(
+      {
+        deviceId: cookerId,
+        startTime: args.startDate,
+        endTime: args.endDate,
+      },
+      requestId,
+    );
+    await this.audit.append({
+      timestamp: new Date(this.now()).toISOString(),
+      requestId,
+      command: "CMD_EXPORT_TELEMETRY",
+      args: { ...args, cookerId },
+      result,
+    });
+    return {
+      ...result,
+      experimental: true,
+      cookerId,
+    };
+  }
+
   async exportCookCsv(args: { cookId?: string }): Promise<Record<string, unknown>> {
     const cookId = args.cookId ?? (await this.store.latestCookId());
     if (!cookId) {
@@ -394,6 +600,97 @@ export class CookerService {
   wrapError(error: unknown): string {
     return safeErrorMessage(error, this.deps.config.token);
   }
+
+  private async recorderHealth(
+    cookerId: string,
+    cookId?: string,
+  ): Promise<{ running: boolean; lastSampleAt: string | null; cookId: string | null }> {
+    return recorderHealthFor(this.deps.config.dataDir, this.store, cookerId, cookId);
+  }
+
+  private async activeCookId(cookerId: string): Promise<string | null> {
+    const ids = await this.store.listCookIds();
+    for (const id of [...ids].reverse()) {
+      try {
+        const meta = await this.store.readMeta(id);
+        if (meta.cookerId !== cookerId) {
+          continue;
+        }
+        const events = await this.store.readEvents(id);
+        const stopped = events.some(
+          (event) => event.type === "stop_requested" || event.type === "requested_stop",
+        );
+        if (!stopped) {
+          return id;
+        }
+      } catch {
+        // skip incomplete cook dirs
+      }
+    }
+    return null;
+  }
+}
+
+async function recorderHealthFor(
+  dataDir: string,
+  store: CookStore,
+  cookerId: string,
+  cookId?: string,
+): Promise<{ running: boolean; lastSampleAt: string | null; cookId: string | null }> {
+  const active = (await readActiveRecorders(dataDir))[cookerId];
+  const resolvedCookId = cookId ?? active?.cookId ?? (await latestCookIdForCooker(store, cookerId));
+  if (!resolvedCookId) {
+    return { running: false, lastSampleAt: null, cookId: null };
+  }
+  const pid = active?.pid ?? (await recorderPid(dataDir, resolvedCookId));
+  const samples = await store.readSamples(resolvedCookId);
+  return {
+    running: pid !== null && pidIsRunning(pid),
+    lastSampleAt: samples.at(-1)?.t ?? null,
+    cookId: resolvedCookId,
+  };
+}
+
+async function latestCookIdForCooker(store: CookStore, cookerId: string): Promise<string | null> {
+  const ids = await store.listCookIds();
+  for (const id of [...ids].reverse()) {
+    try {
+      const meta = await store.readMeta(id);
+      if (meta.cookerId === cookerId) {
+        return id;
+      }
+    } catch {
+      // skip incomplete cook dirs
+    }
+  }
+  return null;
+}
+
+function validateExportRange(startDate: string, endDate: string, now: Date): string | null {
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+  if (!dateRe.test(startDate) || !dateRe.test(endDate)) {
+    return "startDate and endDate must be YYYY-MM-DD.";
+  }
+  const start = Date.parse(`${startDate}T00:00:00Z`);
+  const end = Date.parse(`${endDate}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    return "startDate and endDate must be valid calendar dates.";
+  }
+  if (end < start) {
+    return "endDate must be on or after startDate.";
+  }
+  const dayMs = 24 * 60 * 60 * 1000;
+  if ((end - start) / dayMs > 14) {
+    return "Telemetry export range cannot exceed 14 days.";
+  }
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  if (end > today) {
+    return "endDate cannot be in the future.";
+  }
+  if ((today - start) / dayMs > 90) {
+    return "startDate cannot be more than 90 days in the past.";
+  }
+  return null;
 }
 
 function presentStatus(

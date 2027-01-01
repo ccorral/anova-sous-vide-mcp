@@ -38,6 +38,7 @@ export async function startMockAnova(options?: {
   device?: Partial<MockDevice>;
   reply?: "ok" | "silent" | "reject";
   delayMs?: number;
+  exportReply?: "ok" | "error";
 }): Promise<MockAnova> {
   const device: MockDevice = {
     cookerId: "EXAMPLE_COOKER_ID",
@@ -91,8 +92,52 @@ export async function startMockAnova(options?: {
         device.unit = payload.unit === "F" ? "F" : "C";
       }
       const sendReply = () => {
-        socket.send(JSON.stringify(stateMessage(device)));
+        if (command !== "CMD_EXPORT_TELEMETRY") {
+          socket.send(JSON.stringify(stateMessage(device)));
+        }
         if (options?.reply === "silent") {
+          return;
+        }
+        if (command === "CMD_EXPORT_TELEMETRY") {
+          if (options?.exportReply === "error") {
+            socket.send(
+              JSON.stringify({
+                command: "RESPONSE",
+                requestId,
+                payload: {
+                  status: "error",
+                  error: "Failed to execute CMD_EXPORT_TELEMETRY: Request failed with status code 500",
+                },
+              }),
+            );
+            return;
+          }
+          const nested = (payload.payload ?? {}) as Record<string, unknown>;
+          socket.send(
+            JSON.stringify({
+              command: "RESPONSE",
+              requestId,
+              payload: {
+                status: "ok",
+                data: {
+                  message: "Success! Check downloadUrls for results",
+                  downloadUrls: ["https://example.test/telemetry.csv.gz"],
+                  deviceId: nested.deviceId,
+                  startTime: nested.startTime,
+                  endTime: nested.endTime,
+                },
+              },
+            }),
+          );
+          socket.send(
+            JSON.stringify({
+              command: "EVENT_EXPORT_READY",
+              requestId,
+              payload: {
+                downloadUrls: ["https://example.test/telemetry.csv.gz"],
+              },
+            }),
+          );
           return;
         }
         socket.send(
